@@ -107,6 +107,20 @@ def fetch_tasks(access_token: str) -> list[dict]:
     return all_items
 
 
+def _find_desc_in_obj(obj) -> str:
+    if isinstance(obj, dict):
+        for k in ("description", "taskDescription", "longDescription", "notes", "details", "summary"):
+            v = obj.get(k)
+            if isinstance(v, str) and v.strip():
+                return v.replace("\r\n", "\n").replace("\r", "\n").strip()
+        for wrapper_key in ("data", "task", "item", "result"):
+            if wrapper_key in obj:
+                found = _find_desc_in_obj(obj[wrapper_key])
+                if found:
+                    return found
+    return ""
+
+
 def fetch_task_description(access_token: str, task_id: str, fallback_task: dict) -> str:
     if task_id:
         url = f"{TASK_DETAIL_URL}/{urllib.parse.quote(str(task_id))}"
@@ -122,16 +136,24 @@ def fetch_task_description(access_token: str, task_id: str, fallback_task: dict)
         )
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
-                detail = json.loads(resp.read().decode("utf-8"))
-            desc = detail.get("description")
-            if isinstance(desc, str) and desc.strip():
-                return desc.replace("\r\n", "\n").replace("\r", "\n").strip()
-        except Exception:
-            pass
+                raw_body = resp.read().decode("utf-8", errors="replace")
+            detail = json.loads(raw_body)
+            desc = _find_desc_in_obj(detail)
+            if desc:
+                return desc
+            print(
+                f"[WARN] Task {task_id}: detail response had no description. "
+                f"Keys: {list(detail.keys()) if isinstance(detail, dict) else type(detail)}"
+            )
+        except urllib.error.HTTPError as e:
+            err_txt = e.read().decode("utf-8", errors="replace")
+            print(f"[WARN] Task {task_id} detail HTTP {e.code} ({url}): {err_txt[:300]}")
+        except Exception as e:
+            print(f"[WARN] Task {task_id} detail error ({url}): {e}")
 
-    fallback_desc = fallback_task.get("description")
-    if isinstance(fallback_desc, str) and fallback_desc.strip():
-        return fallback_desc.replace("\r\n", "\n").replace("\r", "\n").strip()
+    fallback_desc = _find_desc_in_obj(fallback_task)
+    if fallback_desc:
+        return fallback_desc
 
     return "-"
 
