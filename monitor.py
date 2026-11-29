@@ -113,7 +113,7 @@ def _find_desc_in_obj(obj) -> str:
             v = obj.get(k)
             if isinstance(v, str) and v.strip():
                 return v.replace("\r\n", "\n").replace("\r", "\n").strip()
-        for wrapper_key in ("data", "task", "item", "result"):
+        for wrapper_key in ("model", "data", "task", "item", "result"):
             if wrapper_key in obj:
                 found = _find_desc_in_obj(obj[wrapper_key])
                 if found:
