@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 TOKEN_URL = "https://sso.earthlink.iq/auth/realms/globaltek/protocol/openid-connect/token"
 CLIENT_ID = "gtk-client"
 BOARD_VIEW_URL = "https://fmsapi.el.earthlink.iq/api/tasks/tasks/board-view"
+TASK_DETAIL_URL = "https://fmsapi.el.earthlink.iq/api/tasks/tasks"
 
 SABAH_GROUP_ID = "760cb42f-796d-753d-154d-6d22a88b3244"  # GT-FTTH Fiber Maintenance (Sabah)
 FOC_GROUP_ID = "3874629e-d2a3-4aeb-b145-d0cc44dce80c"    # FM FOC Maintenance
@@ -106,6 +107,35 @@ def fetch_tasks(access_token: str) -> list[dict]:
     return all_items
 
 
+def fetch_task_description(access_token: str, task_id: str, fallback_task: dict) -> str:
+    if task_id:
+        url = f"{TASK_DETAIL_URL}/{urllib.parse.quote(str(task_id))}"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+                "Origin": "https://globaltek.go2field.iq",
+                "Referer": "https://globaltek.go2field.iq/",
+            },
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                detail = json.loads(resp.read().decode("utf-8"))
+            desc = detail.get("description")
+            if isinstance(desc, str) and desc.strip():
+                return desc.replace("\r\n", "\n").replace("\r", "\n").strip()
+        except Exception:
+            pass
+
+    fallback_desc = fallback_task.get("description")
+    if isinstance(fallback_desc, str) and fallback_desc.strip():
+        return fallback_desc.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+    return "-"
+
+
 def classify_board(task: dict) -> str | None:
     groups_text = " ".join(
         (g.get("displayValue") or "") for g in (task.get("groups") or [])
@@ -155,22 +185,19 @@ def extract_leader(task: dict) -> str:
     return "No leader assigned"
 
 
-def build_message(task: dict) -> str:
+def build_message(task: dict, description: str = "-") -> str:
     groups_list = [
         g.get("displayValue") for g in (task.get("groups") or []) if g.get("displayValue")
     ]
     board_title = ", ".join(groups_list) if groups_list else "-"
     task_code = task.get("taskCode") or "-"
-    description = (
-        task.get("description")
-        or ((task.get("self") or {}).get("displayValue"))
-        or ""
-    ).strip() or "-"
+    clean_desc = (description or "-").strip() or "-"
     title_ref = (
         task.get("title")
         or task.get("subject")
         or task.get("reference")
         or task.get("externalReference")
+        or ((task.get("self") or {}).get("displayValue"))
         or "-"
     )
     task_type = ((task.get("taskType") or {}).get("displayValue")) or "-"
@@ -190,7 +217,7 @@ def build_message(task: dict) -> str:
         f"🚨 <b>تاسك جديد في عمود New</b>\n"
         f"📋 <b>اللوحة:</b> {html.escape(board_title)}\n"
         f"📌 <b>الكود:</b> <code>{html.escape(str(task_code))}</code>\n"
-        f"📝 <b>الوصف (Description):</b>\n{html.escape(str(description))}\n"
+        f"📝 <b>الوصف (Description):</b>\n{html.escape(clean_desc)}\n"
         f"🏷️ <b>المرجع/العنوان:</b> {html.escape(str(title_ref))}\n"
         f"🔧 <b>النوع:</b> {html.escape(str(task_type))}\n"
         f"🗂️ <b>التصنيف:</b> {html.escape(str(category))}\n"
@@ -280,7 +307,8 @@ def main() -> None:
             continue
 
         batch_seen_ids.add(task_id)
-        msg = build_message(task)
+        description = fetch_task_description(access_token, task_id, task)
+        msg = build_message(task, description)
         notifications.append((task_id, board_name, msg))
 
     for task_id, board_name, msg in notifications:
